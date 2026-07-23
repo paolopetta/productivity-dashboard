@@ -96,8 +96,141 @@ const DOM = {
     chartTypeBar: document.getElementById('chartTypeBar'),
     chartTypeLine: document.getElementById('chartTypeLine'),
     accordionContainer: document.getElementById('accordionContainer'),
-    toggleAllAccordionBtn: document.getElementById('toggleAllAccordionBtn')
+    toggleAllAccordionBtn: document.getElementById('toggleAllAccordionBtn'),
+    // Auth & Passcode
+    authModal: document.getElementById('authModal'),
+    authCard: document.getElementById('authCard'),
+    authForm: document.getElementById('authForm'),
+    authInput: document.getElementById('authInput'),
+    authError: document.getElementById('authError'),
+    authErrorMsg: document.getElementById('authErrorMsg'),
+    authSubmitBtn: document.getElementById('authSubmitBtn'),
+    lockSessionBtn: document.getElementById('lockSessionBtn'),
+    authStatusBadge: document.getElementById('authStatusBadge')
 };
+
+// ==========================================
+// COSTANTI & SISTEMA DI AUTORIZZAZIONE 5 ORE
+// ==========================================
+const AUTH_KEY = 'productivity_dashboard_auth_expiry';
+const AUTH_DURATION_MS = 5 * 60 * 60 * 1000; // 5 ore in millisecondi (18.000.000 ms)
+const STATIC_PASS_SUFFIX = "0515";
+
+/**
+ * Genera i codici di sblocco validi per la data odierna.
+ * Esempio: se oggi è il 23 -> "230515".
+ * Per giorni a una sola cifra (es. 5 del mese), accetta sia "50515" che "050515".
+ */
+function getValidPasscodes() {
+    const today = new Date();
+    const dayNum = today.getDate();
+    const dayStrPadded = String(dayNum).padStart(2, '0');
+    const dayStrRaw = String(dayNum);
+
+    return [
+        `${dayStrPadded}${STATIC_PASS_SUFFIX}`,
+        `${dayStrRaw}${STATIC_PASS_SUFFIX}`
+    ];
+}
+
+/**
+ * Controlla se la sessione corrente è ancora autorizzata.
+ */
+function isSessionAuthorized() {
+    const savedExpiry = localStorage.getItem(AUTH_KEY);
+    if (!savedExpiry) return false;
+    const expiryTime = parseInt(savedExpiry, 10);
+    if (isNaN(expiryTime)) return false;
+    return Date.now() < expiryTime;
+}
+
+/**
+ * Formatta il tempo rimanente alla scadenza dell'autorizzazione.
+ */
+function getRemainingAuthTimeFormatted() {
+    const savedExpiry = localStorage.getItem(AUTH_KEY);
+    if (!savedExpiry) return null;
+    const remainingMs = parseInt(savedExpiry, 10) - Date.now();
+    if (remainingMs <= 0) return null;
+
+    const totalMinutes = Math.floor(remainingMs / (1000 * 60));
+    const hours = Math.floor(totalMinutes / 60);
+    const minutes = totalMinutes % 60;
+    
+    if (hours > 0) {
+        return `${hours}h ${minutes}m`;
+    }
+    return `${minutes}m`;
+}
+
+/**
+ * Aggiorna l'interfaccia utente in base allo stato dell'autorizzazione.
+ */
+function updateAuthUI() {
+    if (!DOM.authModal) return;
+
+    const authorized = isSessionAuthorized();
+    
+    if (authorized) {
+        DOM.authModal.classList.add('hidden');
+        const remainingStr = getRemainingAuthTimeFormatted();
+        if (DOM.authStatusBadge) {
+            DOM.authStatusBadge.textContent = remainingStr ? `Sbloccato (${remainingStr})` : 'Sbloccato';
+        }
+    } else {
+        DOM.authModal.classList.remove('hidden');
+        if (DOM.authInput) DOM.authInput.value = '';
+        if (DOM.authError) DOM.authError.classList.add('hidden');
+        setTimeout(() => {
+            if (DOM.authInput) DOM.authInput.focus();
+        }, 100);
+        if (DOM.authStatusBadge) {
+            DOM.authStatusBadge.textContent = 'Bloccato';
+        }
+    }
+}
+
+/**
+ * Tenta lo sblocco verificando la password inserita dall'utente.
+ */
+function handleAuthSubmit() {
+    if (!DOM.authInput) return;
+    const inputVal = DOM.authInput.value.trim();
+    const validCodes = getValidPasscodes();
+
+    if (validCodes.includes(inputVal)) {
+        // Password corretta: memorizza scadenza tra 5 ore
+        const expiry = Date.now() + AUTH_DURATION_MS;
+        localStorage.setItem(AUTH_KEY, expiry.toString());
+        
+        if (DOM.authError) DOM.authError.classList.add('hidden');
+        updateAuthUI();
+        
+        // Avvia il caricamento iniziale se i dati non sono stati ancora popolati
+        if (state.rawTasks.length === 0) {
+            processCSVText(DEMO_CSV_DATA, "Dati Iniziali");
+            showLoading(false);
+            fetchAndProcessData(true);
+        }
+    } else {
+        // Password errata: feedback visivo di errore
+        if (DOM.authError) DOM.authError.classList.remove('hidden');
+        if (DOM.authCard) {
+            DOM.authCard.classList.remove('animate-shake');
+            void DOM.authCard.offsetWidth; // Forzare il reflow per riavviare l'animazione CSS
+            DOM.authCard.classList.add('animate-shake');
+        }
+        DOM.authInput.select();
+    }
+}
+
+/**
+ * Blocca manualmente la sessione.
+ */
+function lockSession() {
+    localStorage.removeItem(AUTH_KEY);
+    updateAuthUI();
+}
 
 // ==========================================
 // INIZIALIZZAZIONE & EVENT LISTENER
@@ -106,12 +239,23 @@ document.addEventListener('DOMContentLoaded', () => {
     DOM.csvUrlInput.value = state.activeUrl;
     initEventListeners();
     
-    // 1. CARICAMENTO ISTANTANEO: Renderizza subito l'interfaccia a schermo senza blocchi
-    processCSVText(DEMO_CSV_DATA, "Dati Iniziali");
-    showLoading(false);
+    // Verifico subito l'autorizzazione all'avvio
+    const authorized = isSessionAuthorized();
+    updateAuthUI();
 
-    // 2. SINCRONIZZAZIONE IN BACKGROUND da Google Drive
-    fetchAndProcessData(true);
+    if (authorized) {
+        // 1. CARICAMENTO ISTANTANEO: Renderizza subito l'interfaccia a schermo
+        processCSVText(DEMO_CSV_DATA, "Dati Iniziali");
+        showLoading(false);
+
+        // 2. SINCRONIZZAZIONE IN BACKGROUND da Google Drive
+        fetchAndProcessData(true);
+    }
+
+    // Monitoraggio periodico per aggiornare badge / gestire la scadenza automatica delle 5h
+    setInterval(() => {
+        updateAuthUI();
+    }, 30000); // Ogni 30 secondi
 });
 
 function initEventListeners() {
@@ -171,6 +315,26 @@ function initEventListeners() {
     DOM.chartTypeBar.addEventListener('click', () => setChartType('bar'));
     DOM.chartTypeLine.addEventListener('click', () => setChartType('line'));
     DOM.toggleAllAccordionBtn.addEventListener('click', toggleAllAccordions);
+
+    // Event Listener Autorizzazione & Blocco Sessione
+    if (DOM.authForm) {
+        DOM.authForm.addEventListener('submit', (e) => {
+            e.preventDefault();
+            handleAuthSubmit();
+        });
+    }
+
+    if (DOM.lockSessionBtn) {
+        DOM.lockSessionBtn.addEventListener('click', () => {
+            if (isSessionAuthorized()) {
+                if (confirm("Vuoi bloccare la sessione corrente?")) {
+                    lockSession();
+                }
+            } else {
+                updateAuthUI();
+            }
+        });
+    }
 }
 
 function startRefreshSpin() {
@@ -783,12 +947,12 @@ function toggleAllAccordions() {
 
 function getPriorityBadge(priority) {
     if (priority === 'Alta') {
-        return `<span class="px-2.5 py-0.5 rounded-md text-[10px] font-bold bg-rose-500/15 text-rose-400 border border-rose-500/30 shrink-0">Alta</span>`;
+        return `<span class="px-2.5 py-1 rounded-lg text-[10px] sm:text-[11px] font-bold bg-rose-500/15 text-rose-300 border border-rose-500/30 shrink-0 shadow-sm">Alta</span>`;
     }
     if (priority === 'Media') {
-        return `<span class="px-2.5 py-0.5 rounded-md text-[10px] font-bold bg-amber-500/15 text-amber-400 border border-amber-500/30 shrink-0">Media</span>`;
+        return `<span class="px-2.5 py-1 rounded-lg text-[10px] sm:text-[11px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30 shrink-0 shadow-sm">Media</span>`;
     }
-    return `<span class="px-2.5 py-0.5 rounded-md text-[10px] font-bold bg-sky-500/15 text-sky-400 border border-sky-500/30 shrink-0">Bassa</span>`;
+    return `<span class="px-2.5 py-1 rounded-lg text-[10px] sm:text-[11px] font-bold bg-sky-500/15 text-sky-300 border border-sky-500/30 shrink-0 shadow-sm">Bassa</span>`;
 }
 
 function formatDateFull(dateStr) {
