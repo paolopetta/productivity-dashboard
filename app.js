@@ -90,7 +90,10 @@ const DOM = {
     todayTaskList: document.getElementById('todayTaskList'),
     weeklyRangeLabel: document.getElementById('weeklyRangeLabel'),
     weeklyTotalBadge: document.getElementById('weeklyTotalBadge'),
+    weeklyTotalBadgeDesktop: document.getElementById('weeklyTotalBadgeDesktop'),
     weeklyDaysGrid: document.getElementById('weeklyDaysGrid'),
+    weeklyViewAccordionBtn: document.getElementById('weeklyViewAccordionBtn'),
+    weeklyViewScrollBtn: document.getElementById('weeklyViewScrollBtn'),
     // Chart
     chartCanvas: document.getElementById('productivityChart'),
     chartTypeBar: document.getElementById('chartTypeBar'),
@@ -206,11 +209,10 @@ function handleAuthSubmit() {
         if (DOM.authError) DOM.authError.classList.add('hidden');
         updateAuthUI();
         
-        // Avvia il caricamento iniziale se i dati non sono stati ancora popolati
+        // Avvia il caricamento iniziale reale dai dati CSV
         if (state.rawTasks.length === 0) {
-            processCSVText(DEMO_CSV_DATA, "Dati Iniziali");
-            showLoading(false);
-            fetchAndProcessData(true);
+            showLoading(true);
+            fetchAndProcessData(false);
         }
     } else {
         // Password errata: feedback visivo di errore
@@ -244,12 +246,9 @@ document.addEventListener('DOMContentLoaded', () => {
     updateAuthUI();
 
     if (authorized) {
-        // 1. CARICAMENTO ISTANTANEO: Renderizza subito l'interfaccia a schermo
-        processCSVText(DEMO_CSV_DATA, "Dati Iniziali");
-        showLoading(false);
-
-        // 2. SINCRONIZZAZIONE IN BACKGROUND da Google Drive
-        fetchAndProcessData(true);
+        // Avvia la richiesta del CSV Reale da Google Drive / API
+        showLoading(true);
+        fetchAndProcessData(false);
     }
 
     // Monitoraggio periodico per aggiornare badge / gestire la scadenza automatica delle 5h
@@ -315,6 +314,27 @@ function initEventListeners() {
     DOM.chartTypeBar.addEventListener('click', () => setChartType('bar'));
     DOM.chartTypeLine.addEventListener('click', () => setChartType('line'));
     DOM.toggleAllAccordionBtn.addEventListener('click', toggleAllAccordions);
+
+    // Toggle modalità vista settimanale su mobile
+    if (DOM.weeklyViewAccordionBtn && DOM.weeklyViewScrollBtn && DOM.weeklyDaysGrid) {
+        DOM.weeklyViewAccordionBtn.addEventListener('click', () => {
+            DOM.weeklyDaysGrid.classList.remove('kanban-mobile-scroll', 'no-scrollbar');
+            DOM.weeklyDaysGrid.classList.add('mobile-accordion-mode');
+            DOM.weeklyViewAccordionBtn.classList.add('bg-purple-600', 'text-white', 'shadow');
+            DOM.weeklyViewAccordionBtn.classList.remove('text-slate-400');
+            DOM.weeklyViewScrollBtn.classList.remove('bg-purple-600', 'text-white', 'shadow');
+            DOM.weeklyViewScrollBtn.classList.add('text-slate-400');
+        });
+
+        DOM.weeklyViewScrollBtn.addEventListener('click', () => {
+            DOM.weeklyDaysGrid.classList.remove('mobile-accordion-mode');
+            DOM.weeklyDaysGrid.classList.add('kanban-mobile-scroll', 'no-scrollbar');
+            DOM.weeklyViewScrollBtn.classList.add('bg-purple-600', 'text-white', 'shadow');
+            DOM.weeklyViewScrollBtn.classList.remove('text-slate-400');
+            DOM.weeklyViewAccordionBtn.classList.remove('bg-purple-600', 'text-white', 'shadow');
+            DOM.weeklyViewAccordionBtn.classList.add('text-slate-400');
+        });
+    }
 
     // Event Listener Autorizzazione & Blocco Sessione
     if (DOM.authForm) {
@@ -564,31 +584,16 @@ function renderTodaySection() {
     const todayStr = new Date().toISOString().split('T')[0];
     DOM.todayDateLabel.textContent = formatDateFull(todayStr);
 
-    // Cerca task completati oggi
+    // Cerca task completati esclusivamente oggi
     const todayTasks = state.rawTasks.filter(t => t.date === todayStr);
-    DOM.todayCountBadge.textContent = `${todayTasks.length} ${todayTasks.length === 1 ? 'Task' : 'Task'}`;
+    DOM.todayCountBadge.textContent = `${todayTasks.length} Task`;
 
     if (todayTasks.length === 0) {
-        // Se oggi non ci sono task, mostra un avviso amichevole ed i task più recenti come suggerimento
-        const recentTasks = state.rawTasks.slice(0, 3);
-        
         DOM.todayTaskList.innerHTML = `
-            <div class="p-3.5 rounded-xl bg-slate-900/60 border border-slate-800/80 mb-3">
-                <p class="text-xs text-slate-300 font-semibold flex items-center gap-1.5">
-                    <span>💡</span> Nessun task registrato con la data di oggi (${todayStr}).
+            <div class="col-span-full p-4 rounded-xl bg-slate-900/60 border border-dashed border-slate-800/80 text-center">
+                <p class="text-xs text-slate-400 font-medium">
+                    ☕ Nessun task completato nella giornata di oggi (${todayStr}).
                 </p>
-                <p class="text-[11px] text-slate-400 mt-1">Gli ultimi task registrati nel sistema sono:</p>
-            </div>
-            <div class="space-y-2 opacity-85">
-                ${recentTasks.map(t => `
-                    <div class="p-2.5 rounded-xl bg-slate-900/40 border border-slate-800/60 flex items-center justify-between gap-3">
-                        <div class="flex items-center gap-2 overflow-hidden">
-                            <span class="text-[10px] text-slate-400 shrink-0">${t.date}</span>
-                            <span class="text-xs text-slate-300 truncate">${escapeHtml(t.title)}</span>
-                        </div>
-                        ${getPriorityBadge(t.priority)}
-                    </div>
-                `).join('')}
             </div>
         `;
         return;
@@ -651,7 +656,8 @@ function renderWeeklySection() {
         });
     }
 
-    DOM.weeklyTotalBadge.textContent = `${weeklyTotal} Task Settimana`;
+    if (DOM.weeklyTotalBadge) DOM.weeklyTotalBadge.textContent = `${weeklyTotal} Task`;
+    if (DOM.weeklyTotalBadgeDesktop) DOM.weeklyTotalBadgeDesktop.textContent = `${weeklyTotal} Task Settimana`;
 
     DOM.weeklyDaysGrid.innerHTML = weekDays.map(w => {
         const containerBorder = w.isToday 
@@ -663,18 +669,16 @@ function renderWeeklySection() {
             : (w.count > 0 ? 'bg-purple-500/20 text-purple-300 border-b border-purple-500/30' : 'bg-slate-800/40 text-slate-400 border-b border-slate-800/60');
 
         return `
-            <!-- Colonna Giorno -->
-            <div class="flex flex-col rounded-2xl border ${containerBorder} overflow-hidden min-w-[140px] transition-all">
+            <!-- Colonna/Card Giorno -->
+            <div class="flex flex-col rounded-xl sm:rounded-2xl border ${containerBorder} overflow-hidden min-w-[140px] sm:min-w-0 transition-all">
                 
-                <!-- Header Colonna Giorno -->
-                <div class="p-3 ${headerBg} flex items-center justify-between relative">
-                    <div>
-                        <div class="flex items-center gap-1">
-                            <span class="text-xs font-extrabold tracking-wider">${w.dayName}</span>
-                            <span class="text-xs font-bold opacity-75">${w.dayNumber} ${w.monthName}</span>
-                        </div>
+                <!-- Header Giorno -->
+                <div class="p-2.5 sm:p-3 ${headerBg} flex items-center justify-between relative">
+                    <div class="flex items-center gap-1.5">
+                        <span class="text-xs font-extrabold tracking-wider">${w.dayName}</span>
+                        <span class="text-xs font-bold opacity-75">${w.dayNumber} ${w.monthName}</span>
                     </div>
-                    <div class="flex items-center gap-1">
+                    <div class="flex items-center gap-1.5">
                         ${w.isToday ? '<span class="px-1.5 py-0.5 bg-emerald-500 text-[9px] font-extrabold text-slate-950 rounded-md">OGGI</span>' : ''}
                         <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-slate-950/60 shrink-0">
                             ${w.count}
@@ -683,17 +687,17 @@ function renderWeeklySection() {
                 </div>
 
                 <!-- Lista Task per questo giorno -->
-                <div class="p-2 space-y-2 flex-1 max-h-80 overflow-y-auto">
+                <div class="p-2 space-y-1.5 flex-1 max-h-60 sm:max-h-80 overflow-y-auto">
                     ${w.count === 0 ? `
-                        <div class="py-6 text-center border border-dashed border-slate-800/60 rounded-xl">
+                        <div class="py-3 sm:py-6 text-center border border-dashed border-slate-800/60 rounded-lg">
                             <span class="text-[11px] text-slate-500 font-medium">Nessun task</span>
                         </div>
                     ` : w.tasks.map(t => `
-                        <div class="p-2.5 rounded-xl bg-slate-950/70 border border-slate-800 hover:border-indigo-500/40 transition-all space-y-1.5 shadow-sm">
+                        <div class="p-2 rounded-lg sm:rounded-xl bg-slate-950/70 border border-slate-800 hover:border-indigo-500/40 transition-all space-y-1 shadow-sm">
                             <div class="text-xs font-semibold text-slate-200 leading-snug line-clamp-2">
                                 ${escapeHtml(t.title)}
                             </div>
-                            <div class="flex items-center justify-between pt-1">
+                            <div class="flex items-center justify-between pt-0.5">
                                 ${getPriorityBadge(t.priority)}
                             </div>
                         </div>
@@ -792,6 +796,14 @@ function renderChart() {
         options: {
             responsive: true,
             maintainAspectRatio: false,
+            layout: {
+                padding: {
+                    top: 8,
+                    bottom: 0,
+                    left: 0,
+                    right: 4
+                }
+            },
             plugins: {
                 legend: { display: false },
                 tooltip: {
@@ -800,7 +812,7 @@ function renderChart() {
                     bodyColor: '#cbd5e1',
                     borderColor: 'rgba(255, 255, 255, 0.1)',
                     borderWidth: 1,
-                    padding: 12,
+                    padding: 10,
                     displayColors: false,
                     callbacks: {
                         label: function(context) {
@@ -812,14 +824,14 @@ function renderChart() {
             scales: {
                 x: {
                     grid: { color: 'rgba(255, 255, 255, 0.04)' },
-                    ticks: { color: '#94a3b8', font: { size: 11 } }
+                    ticks: { color: '#94a3b8', font: { size: 10 } }
                 },
                 y: {
                     beginAtZero: true,
                     grid: { color: 'rgba(255, 255, 255, 0.05)' },
                     ticks: { 
                         color: '#94a3b8', 
-                        font: { size: 11 },
+                        font: { size: 10 },
                         stepSize: 1,
                         precision: 0
                     }
