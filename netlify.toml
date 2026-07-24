@@ -8,7 +8,7 @@
 
 [[redirects]]
   from = "/api/csv"
-  to = "https://drive.google.com/uc?export=download&id=1EwEsv8hk6k8md0p-b-EmLvUBvD21lfvm"
+  to = "https://docs.google.com/spreadsheets/d/1RMrxnjeAUikUXmAM8hNcrIaiFHcYgl8UC1pDlMTR_0o/export?format=csv"
   status = 200
   force = true
 

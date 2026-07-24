@@ -5,52 +5,54 @@
  */
 
 // ==========================================
-// CONFIGURAZIONE URL CSV GOOGLE DRIVE / SHEETS
+// CONFIGURAZIONE URL CSV GOOGLE FOGLI
 // ==========================================
-const CSV_URL = "https://drive.google.com/file/d/1EwEsv8hk6k8md0p-b-EmLvUBvD21lfvm/view?usp=sharing";
+const SHEET_CSV_URL = "https://docs.google.com/spreadsheets/d/1RMrxnjeAUikUXmAM8hNcrIaiFHcYgl8UC1pDlMTR_0o/export?format=csv";
 
-// Helper per estrarre l'ID del file da qualsiasi URL Google Drive
-function extractGoogleDriveFileId(url) {
+// Helper per estrarre l'ID ed esportare in formato CSV da Google Fogli
+function extractGoogleSheetId(url) {
     if (!url) return null;
-    const match = url.match(/\/file\/d\/([a-zA-Z0-9_-]+)/) || 
-                  url.match(/id=([a-zA-Z0-9_-]+)/) || 
-                  url.match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/);
+    const match = url.match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]+)/) || 
+                  url.match(/\/file\/d\/([a-zA-Z0-9_-]+)/) || 
+                  url.match(/id=([a-zA-Z0-9_-]+)/);
     return match ? match[1] : null;
 }
 
 function formatGoogleCsvUrl(url) {
-    if (!url) return url;
+    if (!url) return SHEET_CSV_URL;
     let cleanUrl = url.trim();
-    const fileId = extractGoogleDriveFileId(cleanUrl);
+    const sheetId = extractGoogleSheetId(cleanUrl);
 
-    if (cleanUrl.includes('/pub?') || cleanUrl.includes('output=csv')) {
+    if (cleanUrl.includes('format=csv') || cleanUrl.includes('/pub?') || cleanUrl.includes('output=csv')) {
         return cleanUrl;
     }
-    if (fileId) {
-        return `https://drive.google.com/uc?export=download&id=${fileId}`;
+    if (sheetId) {
+        return `https://docs.google.com/spreadsheets/d/${sheetId}/export?format=csv`;
     }
     return cleanUrl;
 }
 
-// Dati di Esempio / Fallback per caricamento istantaneo
-const DEMO_CSV_DATA = `"Data";"Titolo";"Prioritá"
-"23 lug 2026, 16:02";"Test finale 2";"Nessuna"
-"23 lug 2026, 16:02";"Test finale";"Intermedia"
-"22 lug 2026, 14:30";"Refactoring modulo database";"Alta"
-"22 lug 2026, 11:15";"Scrittura documentazione API";"Media"
-"21 lug 2026, 09:00";"Setup ambiente di Staging";"Alta"
-"20 lug 2026, 17:45";"Creazione test unitari per auth";"Alta"
-"20 lug 2026, 15:20";"Revisione Pull Request #42";"Bassa"`;
+// Dati di Esempio / Fallback se richiesti espressamente dall'utente
+const DEMO_CSV_DATA = `"Titolo";"Priorità";"Data Completamento";"Tipo"
+"Implementazione login OAuth2";"Alta";"2026-07-23";"Lavoro"
+"Fix bug grafica responsive mobile";"Media";"2026-07-23";"Lavoro"
+"Allenamento palestra";"Bassa";"2026-07-23";"Personale"
+"Refactoring modulo database";"Alta";"2026-07-22";"Lavoro"
+"Scrittura documentazione API";"Media";"2026-07-22";"Lavoro"
+"Lettura libro produttività";"Bassa";"2026-07-22";"Formazione"
+"Setup ambiente di Staging";"Alta";"2026-07-21";"Lavoro"`;
 
 // ==========================================
 // STATO APPLICAZIONE
 // ==========================================
 let state = {
-    activeUrl: CSV_URL,
+    activeUrl: SHEET_CSV_URL,
     rawTasks: [],
     filteredTasks: [],
-    currentFilter: 'all', // 'all', '7days', 'thisMonth'
-    chartType: 'bar',     // 'bar' o 'line'
+    availableTypes: [],
+    currentFilter: 'all',     // 'all', '7days', 'thisMonth'
+    currentTypeFilter: 'all', // 'all' oppure specifico Tipo (es. 'Lavoro')
+    chartType: 'bar',         // 'bar' o 'line'
     chartInstance: null,
     allAccordionsExpanded: true
 };
@@ -241,13 +243,15 @@ document.addEventListener('DOMContentLoaded', () => {
     DOM.csvUrlInput.value = state.activeUrl;
     initEventListeners();
     
+    // Mostra subito l'interfaccia principale e nasconde lo skeleton
+    showLoading(false);
+
     // Verifico subito l'autorizzazione all'avvio
     const authorized = isSessionAuthorized();
     updateAuthUI();
 
     if (authorized) {
-        // Avvia la richiesta del CSV Reale da Google Drive / API
-        showLoading(true);
+        // Avvia la richiesta in background dei dati
         fetchAndProcessData(false);
     }
 
@@ -368,12 +372,13 @@ function stopRefreshSpin() {
 // ==========================================
 // FETCHING E PARSING DATI (NON-BLOCKING)
 // ==========================================
-async function fetchWithTimeout(url, options = {}, timeoutMs = 3000) {
+async function fetchWithTimeout(url, options = {}, timeoutMs = 4000) {
     const controller = new AbortController();
     const id = setTimeout(() => controller.abort(), timeoutMs);
     try {
         const response = await fetch(url, {
             ...options,
+            redirect: 'follow',
             signal: controller.signal
         });
         clearTimeout(id);
@@ -387,94 +392,140 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = 3000) {
 async function fetchAndProcessData(isBackground = false) {
     startRefreshSpin();
 
-    const fileId = extractGoogleDriveFileId(state.activeUrl) || '1EwEsv8hk6k8md0p-b-EmLvUBvD21lfvm';
-    const targetUrl = formatGoogleCsvUrl(state.activeUrl);
+    const sheetId = extractGoogleSheetId(state.activeUrl) || '1RMrxnjeAUikUXmAM8hNcrIaiFHcYgl8UC1pDlMTR_0o';
     
+    // Ordine di chiamata prioritario per Google Fogli (compreso Published to Web URL)
     const fetchAttempts = [
-        `/.netlify/functions/get-csv?id=${fileId}`,
-        `/api/csv`,
-        targetUrl,
-        `https://api.allorigins.win/raw?url=${encodeURIComponent(`https://drive.google.com/uc?export=download&id=${fileId}`)}`
+        state.activeUrl,
+        `https://docs.google.com/spreadsheets/d/${sheetId}/export?format=csv`,
+        `https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?tqx=out:csv`,
+        `https://docs.google.com/spreadsheets/d/${sheetId}/pub?output=csv`,
+        `/.netlify/functions/get-csv?id=${sheetId}`
     ];
 
     let csvText = null;
+    let successfulUrl = "";
 
-    for (const url of fetchAttempts) {
-        try {
-            const response = await fetchWithTimeout(url, { cache: 'no-cache' }, 2000);
-            if (response.ok) {
-                const text = await response.text();
-                if (text && text.trim().length > 0 && !text.includes('<!DOCTYPE html>') && !text.includes('error code:')) {
-                    csvText = text;
-                    break;
+    try {
+        for (const url of fetchAttempts) {
+            try {
+                console.log("Tentativo fetch da URL:", url);
+                const response = await fetchWithTimeout(url, { cache: 'no-cache' }, 2500);
+                if (response.ok) {
+                    const text = await response.text();
+                    if (text && text.trim().length > 0 && !text.includes('<!DOCTYPE html>') && !text.includes('google-site-verification')) {
+                        csvText = text;
+                        successfulUrl = url;
+                        console.log("Fetch riuscita da:", url);
+                        break;
+                    }
                 }
+            } catch (err) {
+                console.warn("Fetch fallita per:", url, err);
             }
-        } catch (err) {
-            // passa al prossimo tentavo
         }
+    } catch (e) {
+        console.error("Fetch error:", e);
+    } finally {
+        stopRefreshSpin();
     }
-
-    stopRefreshSpin();
 
     if (csvText) {
-        processCSVText(csvText, "Google Drive");
+        processCSVText(csvText, "Google Fogli / CSV");
     } else {
-        if (!isBackground) {
-            showError(
-                "Impossibile accedere al file da Google Drive via Browser", 
-                "Google Drive richiede la funzione serverless Netlify o il caricamento locale del CSV. Puoi usare il pulsante 'Carica CSV da PC' in alto."
-            );
-        } else {
-            console.log("Fetch in background da Google Drive fallita. Mantenuti i dati correnti.");
-        }
+        showError(
+            "Impossibile accedere in remoto a Google Fogli", 
+            "Verifica la connessione o l'URL del foglio Google."
+        );
     }
+    
+    // Garantisce AL 100% l'uscita dallo stato di attesa
+    showLoading(false);
 }
 
 function processCSVText(csvText, sourceName = "") {
     hideError();
 
+    // Rileva automaticamente se il separatore è ';' o ',' o tab
+    let delimiter = "";
+    if (csvText.includes(';')) delimiter = ";";
+    else if (csvText.includes(',')) delimiter = ",";
+
     Papa.parse(csvText, {
         header: true,
         skipEmptyLines: true,
         dynamicTyping: true,
-        transformHeader: header => header.trim().replace(/^"|"$/g, ''),
+        delimitersToGuess: [';', ',', '\t'],
+        ...(delimiter ? { delimiter } : {}),
+        transformHeader: header => header.trim().replace(/^"|"$/g, '').replace(/^\uFEFF/, ''),
         complete: function(results) {
             if (results.errors && results.errors.length > 0 && results.data.length === 0) {
-                showError("Errore nel parsing del CSV", "Formato del file CSV non valido.");
+                showError("Errore nel parsing del CSV", "Formato del file CSV di Google Fogli non valido.");
                 showLoading(false);
                 return;
             }
 
             state.rawTasks = results.data
-                .map(row => {
+                .map((row, index) => {
+                    if (!row || typeof row !== 'object') return null;
+
                     let title = "";
-                    let dateRaw = "";
                     let priorityRaw = "";
+                    let dateRaw = "";
+                    let typeRaw = "";
 
                     if (row && typeof row === 'object') {
-                        Object.keys(row).forEach(key => {
-                            const cleanKey = key.trim().toLowerCase();
-                            if (cleanKey.includes('titolo') || cleanKey.includes('task') || cleanKey.includes('title')) {
-                                title = row[key];
-                            } else if (cleanKey.includes('data') || cleanKey.includes('date')) {
-                                dateRaw = row[key];
-                            } else if (cleanKey.includes('priorit')) {
-                                priorityRaw = row[key];
+                        const keys = Object.keys(row);
+
+                        // 1. Mappatura diretta per nome header (Data, Titolo, Priorita, Tipo)
+                        keys.forEach(k => {
+                            const cleanK = k.trim().toLowerCase().replace(/^"|"$/g, '').replace(/^\uFEFF/, '');
+                            const val = row[k];
+                            if (val === undefined || val === null || String(val).trim() === '') return;
+
+                            if (cleanK.includes('titolo') || cleanK.includes('task') || cleanK.includes('title')) {
+                                title = val;
+                            } else if (cleanK.includes('priorit')) {
+                                priorityRaw = val;
+                            } else if (cleanK.includes('data') || cleanK.includes('date') || cleanK.includes('completamento')) {
+                                dateRaw = val;
+                            } else if (cleanK.includes('tipo') || cleanK.includes('type') || cleanK.includes('categoria')) {
+                                typeRaw = val;
                             }
                         });
+
+                        // 2. Mappatura di riserva esatta per la nuova struttura ordinata:
+                        // Colonna 0 (keys[0]): Data
+                        // Colonna 1 (keys[1]): Titolo
+                        // Colonna 2 (keys[2]): Priorita
+                        // Colonna 3 (keys[3]): Tipo
+                        if (!dateRaw && keys[0] !== undefined) dateRaw = row[keys[0]];
+                        if (!title && keys[1] !== undefined) title = row[keys[1]];
+                        if (!priorityRaw && keys[2] !== undefined) priorityRaw = row[keys[2]];
+                        if (!typeRaw && keys[3] !== undefined) typeRaw = row[keys[3]];
                     }
 
-                    const cleanedTitle = String(title || "Senza Titolo").trim().replace(/^"|"$/g, '');
-                    const cleanedDate = normalizeDateString(String(dateRaw || '').trim().replace(/^"|"$/g, ''));
+                    const cleanedTitle = String(title || "").trim().replace(/^"|"$/g, '');
+                    const cleanedDate = normalizeDateString(String(dateRaw || '').trim());
                     const cleanedPriority = String(priorityRaw || '').trim().replace(/^"|"$/g, '');
+                    const cleanedType = String(typeRaw || 'Generale').trim().replace(/^"|"$/g, '');
 
                     return {
                         title: cleanedTitle,
                         date: cleanedDate,
-                        priority: normalizePriority(cleanedPriority)
+                        priority: normalizePriority(cleanedPriority),
+                        type: cleanedType || 'Generale'
                     };
                 })
-                .filter(task => task.date && task.title && task.date.length >= 8);
+                .filter(task => task && task.title && task.title.length > 0 && task.title.toLowerCase() !== 'titolo');
+
+            console.log("Dati grezzi parsing PapaParse:", results.data);
+            console.log("Task estrazione finale:", state.rawTasks);
+
+            // Estrai tutti i "Tipi" unici disponibili
+            const typesSet = new Set(state.rawTasks.map(t => t.type).filter(Boolean));
+            state.availableTypes = Array.from(typesSet);
+            buildTypeFilterUI();
 
             const now = new Date();
             const timeStr = now.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -484,25 +535,51 @@ function processCSVText(csvText, sourceName = "") {
             showLoading(false);
         },
         error: function(err) {
-            showError("Errore parsing CSV", err.message);
+            showError("Errore parsing CSV Google Fogli", err.message);
             showLoading(false);
         }
     });
 }
 
 function normalizeDateString(dateStr) {
-    if (!dateStr) return '';
+    const now = new Date();
+    const todayLocal = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
     
-    if (/^\d{4}-\d{2}-\d{2}/.test(dateStr)) {
-        return dateStr.substring(0, 10);
+    if (!dateStr) return todayLocal;
+    let clean = String(dateStr).trim().replace(/^"|"$/g, '');
+
+    // Se contiene virgole o timestamp, isola la data
+    if (clean.includes(',')) {
+        clean = clean.split(',')[0].trim();
+    }
+    if (clean.includes('T')) {
+        clean = clean.split('T')[0].trim();
+    }
+    if (clean.includes(' ')) {
+        clean = clean.split(' ')[0].trim();
     }
 
+    // Formato YYYY-MM-DD
+    if (/^\d{4}-\d{2}-\d{2}/.test(clean)) {
+        return clean.substring(0, 10);
+    }
+
+    // Formato DD/MM/YYYY o DD-MM-YYYY o D/M/YYYY
+    const ddmmyyyyMatch = clean.match(/^(\d{1,2})[\/\.-](\d{1,2})[\/\.-](\d{4})/);
+    if (ddmmyyyyMatch) {
+        const day = ddmmyyyyMatch[1].padStart(2, '0');
+        const month = ddmmyyyyMatch[2].padStart(2, '0');
+        const year = ddmmyyyyMatch[3];
+        return `${year}-${month}-${day}`;
+    }
+
+    // Formato DD MMM YYYY (es. 24 lug 2026)
     const months = {
         'gen': '01', 'feb': '02', 'mar': '03', 'apr': '04', 'mag': '05', 'giu': '06',
         'lug': '07', 'ago': '08', 'set': '09', 'ott': '10', 'nov': '11', 'dic': '12'
     };
 
-    const itaMatch = dateStr.match(/(\d{1,2})\s+([a-zA-Z]{3,4})\s+(\d{4})/);
+    const itaMatch = clean.match(/(\d{1,2})\s+([a-zA-Z]{3,4})\s+(\d{4})/);
     if (itaMatch) {
         const day = itaMatch[1].padStart(2, '0');
         const monthKey = itaMatch[2].toLowerCase().substring(0, 3);
@@ -512,13 +589,13 @@ function normalizeDateString(dateStr) {
     }
 
     try {
-        const parsed = new Date(dateStr);
+        const parsed = new Date(clean);
         if (!isNaN(parsed.getTime())) {
-            return parsed.toISOString().split('T')[0];
+            return `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, '0')}-${String(parsed.getDate()).padStart(2, '0')}`;
         }
     } catch (e) {}
 
-    return dateStr;
+    return todayLocal;
 }
 
 function normalizePriority(p) {
@@ -527,6 +604,31 @@ function normalizePriority(p) {
     if (lower.includes('alt') || lower.includes('high')) return 'Alta';
     if (lower.includes('med') || lower.includes('intermedi')) return 'Media';
     return 'Bassa';
+}
+
+function buildTypeFilterUI() {
+    const container = document.getElementById('typeFilterGroup');
+    if (!container) return;
+
+    container.innerHTML = `
+        <button data-type="all" class="type-filter-btn px-3 py-1.5 text-xs font-bold rounded-xl transition-all ${state.currentTypeFilter === 'all' ? 'bg-purple-600 text-white shadow' : 'text-slate-400 hover:text-white'} shrink-0">
+            Tutti
+        </button>
+        ${state.availableTypes.map(type => `
+            <button data-type="${escapeHtml(type)}" class="type-filter-btn px-3 py-1.5 text-xs font-bold rounded-xl transition-all ${state.currentTypeFilter === type ? 'bg-purple-600 text-white shadow' : 'text-slate-400 hover:text-white'} shrink-0">
+                ${escapeHtml(type)}
+            </button>
+        `).join('')}
+    `;
+
+    container.querySelectorAll('.type-filter-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            const selectedType = e.target.getAttribute('data-type');
+            state.currentTypeFilter = selectedType;
+            buildTypeFilterUI();
+            applyFilterAndRender();
+        });
+    });
 }
 
 // ==========================================
@@ -548,17 +650,25 @@ function setFilter(filterType) {
 
 function applyFilterAndRender() {
     const today = new Date();
+    today.setHours(23, 59, 59, 999);
     
     state.filteredTasks = state.rawTasks.filter(task => {
+        // Filtro per Tipo
+        if (state.currentTypeFilter !== 'all' && task.type !== state.currentTypeFilter) {
+            return false;
+        }
+
+        // Filtro Temporale
         if (state.currentFilter === 'all') return true;
 
-        const taskDate = new Date(task.date);
-        if (isNaN(taskDate.getTime())) return true;
+        const [y, m, d] = task.date.split('-').map(Number);
+        if (!y || !m || !d) return true;
+        const taskDate = new Date(y, m - 1, d);
 
         if (state.currentFilter === '7days') {
             const diffTime = today - taskDate;
             const diffDays = diffTime / (1000 * 60 * 60 * 24);
-            return diffDays >= 0 && diffDays <= 7;
+            return diffDays >= 0 && diffDays <= 8;
         }
 
         if (state.currentFilter === 'thisMonth') {
@@ -581,11 +691,12 @@ function applyFilterAndRender() {
 function renderTodaySection() {
     if (!DOM.todayTaskList) return;
 
-    const todayStr = new Date().toISOString().split('T')[0];
+    const now = new Date();
+    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
     DOM.todayDateLabel.textContent = formatDateFull(todayStr);
 
     // Cerca task completati esclusivamente oggi
-    const todayTasks = state.rawTasks.filter(t => t.date === todayStr);
+    const todayTasks = state.filteredTasks.filter(t => t.date === todayStr);
     DOM.todayCountBadge.textContent = `${todayTasks.length} Task`;
 
     if (todayTasks.length === 0) {
@@ -605,7 +716,10 @@ function renderTodaySection() {
                 <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 shrink-0 animate-pulse"></span>
                 <span class="text-xs font-bold text-white truncate">${escapeHtml(t.title)}</span>
             </div>
-            ${getPriorityBadge(t.priority)}
+            <div class="flex items-center gap-1.5 shrink-0">
+                ${getTypeBadge(t.type)}
+                ${getPriorityBadge(t.priority)}
+            </div>
         </div>
     `).join('');
 }
@@ -629,14 +743,14 @@ function renderWeeklySection() {
 
     const weekDays = [];
     let weeklyTotal = 0;
-    const todayStr = now.toISOString().split('T')[0];
+    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 
     for (let i = 0; i < 7; i++) {
         const d = new Date(monday);
         d.setDate(monday.getDate() + i);
-        const isoDate = d.toISOString().split('T')[0];
+        const isoDate = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
         
-        const dayTasks = state.rawTasks.filter(t => t.date === isoDate);
+        const dayTasks = state.filteredTasks.filter(t => t.date === isoDate);
         const count = dayTasks.length;
         weeklyTotal += count;
 
@@ -670,16 +784,18 @@ function renderWeeklySection() {
 
         return `
             <!-- Colonna/Card Giorno -->
-            <div class="flex flex-col rounded-xl sm:rounded-2xl border ${containerBorder} overflow-hidden min-w-[140px] sm:min-w-0 transition-all">
+            <div ${w.isToday ? 'id="weeklyTodayCard"' : ''} class="flex flex-col rounded-xl sm:rounded-2xl border ${containerBorder} overflow-hidden min-w-[140px] sm:min-w-0 transition-all">
                 
                 <!-- Header Giorno -->
                 <div class="p-2.5 sm:p-3 ${headerBg} flex items-center justify-between relative">
-                    <div class="flex items-center gap-1.5">
-                        <span class="text-xs font-extrabold tracking-wider">${w.dayName}</span>
-                        <span class="text-xs font-bold opacity-75">${w.dayNumber} ${w.monthName}</span>
+                    <div class="flex flex-col gap-0.5 items-start">
+                        ${w.isToday ? '<span class="px-1.5 py-0.5 bg-emerald-500 text-[9px] font-extrabold text-slate-950 rounded-md mb-0.5">OGGI</span>' : ''}
+                        <div class="flex items-center gap-1.5">
+                            <span class="text-xs font-extrabold tracking-wider">${w.dayName}</span>
+                            <span class="text-xs font-bold opacity-75">${w.dayNumber} ${w.monthName}</span>
+                        </div>
                     </div>
                     <div class="flex items-center gap-1.5">
-                        ${w.isToday ? '<span class="px-1.5 py-0.5 bg-emerald-500 text-[9px] font-extrabold text-slate-950 rounded-md">OGGI</span>' : ''}
                         <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-slate-950/60 shrink-0">
                             ${w.count}
                         </span>
@@ -697,7 +813,8 @@ function renderWeeklySection() {
                             <div class="text-xs font-semibold text-slate-200 leading-snug line-clamp-2">
                                 ${escapeHtml(t.title)}
                             </div>
-                            <div class="flex items-center justify-between pt-0.5">
+                            <div class="flex items-center justify-between pt-0.5 gap-1">
+                                ${getTypeBadge(t.type)}
                                 ${getPriorityBadge(t.priority)}
                             </div>
                         </div>
@@ -707,6 +824,14 @@ function renderWeeklySection() {
             </div>
         `;
     }).join('');
+
+    // Scroll automatico all'elemento di Oggi nel contenitore scrollabile
+    setTimeout(() => {
+        const todayCard = document.getElementById('weeklyTodayCard');
+        if (todayCard && DOM.weeklyDaysGrid) {
+            todayCard.scrollIntoView({ behavior: 'smooth', inline: 'start', block: 'nearest' });
+        }
+    }, 100);
 }
 
 // ==========================================
@@ -722,13 +847,13 @@ function renderKPIs() {
     DOM.kpiTodaySub.textContent = `Data: ${todayStr}`;
 
     const uniqueDates = new Set(state.filteredTasks.map(t => t.date));
-    const daysCount = uniqueDates.size || 1;
-    const dailyAvg = total > 0 ? (total / daysCount).toFixed(1) : '0.0';
-    DOM.kpiDailyAvg.textContent = dailyAvg;
+    const activeDaysCount = uniqueDates.size || 1;
+    const avg = (total / activeDaysCount).toFixed(1);
+    DOM.kpiDailyAvg.textContent = avg;
 
     const highPriorityCount = state.filteredTasks.filter(t => t.priority === 'Alta').length;
-    const highPct = total > 0 ? Math.round((highPriorityCount / total) * 100) : 0;
-    DOM.kpiHighPriority.textContent = `${highPct}%`;
+    const highPriorityPct = total > 0 ? Math.round((highPriorityCount / total) * 100) : 0;
+    DOM.kpiHighPriority.textContent = `${highPriorityPct}%`;
     DOM.kpiHighPriorityCount.textContent = `${highPriorityCount} su ${total} task`;
 }
 
@@ -843,6 +968,11 @@ function renderChart() {
 
 function formatDateLabel(dateStr) {
     try {
+        if (/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+            const [y, m, d] = dateStr.split('-').map(Number);
+            const localDate = new Date(y, m - 1, d);
+            return localDate.toLocaleDateString('it-IT', { day: 'numeric', month: 'short' });
+        }
         const d = new Date(dateStr);
         if (isNaN(d.getTime())) return dateStr;
         return d.toLocaleDateString('it-IT', { day: 'numeric', month: 'short' });
@@ -907,11 +1037,14 @@ function renderAccordionFeed() {
                 <div class="accordion-inner px-5 pb-4 pt-1 border-t border-slate-800/60 divide-y divide-slate-800/40">
                     ${tasks.map(t => `
                         <div class="py-2.5 flex items-center justify-between gap-4">
-                            <div class="flex items-center gap-3">
+                            <div class="flex items-center gap-3 overflow-hidden">
                                 <span class="w-2 h-2 rounded-full bg-indigo-400 shrink-0"></span>
-                                <span class="text-xs font-medium text-slate-200">${escapeHtml(t.title)}</span>
+                                <span class="text-xs font-medium text-slate-200 truncate">${escapeHtml(t.title)}</span>
                             </div>
-                            ${getPriorityBadge(t.priority)}
+                            <div class="flex items-center gap-1.5 shrink-0">
+                                ${getTypeBadge(t.type)}
+                                ${getPriorityBadge(t.priority)}
+                            </div>
                         </div>
                     `).join('')}
                 </div>
@@ -967,8 +1100,34 @@ function getPriorityBadge(priority) {
     return `<span class="px-2.5 py-1 rounded-lg text-[10px] sm:text-[11px] font-bold bg-sky-500/15 text-sky-300 border border-sky-500/30 shrink-0 shadow-sm">Bassa</span>`;
 }
 
+function getTypeBadge(type) {
+    if (!type) return '';
+    const cleanType = String(type).trim();
+    const lower = cleanType.toLowerCase();
+    
+    let colorClasses = "bg-purple-500/20 text-purple-300 border-purple-500/30";
+    if (lower.includes('lav') || lower.includes('work') || lower.includes('progett')) {
+        colorClasses = "bg-indigo-500/20 text-indigo-300 border-indigo-500/30";
+    } else if (lower.includes('pers') || lower.includes('life') || lower.includes('casa')) {
+        colorClasses = "bg-emerald-500/20 text-emerald-300 border-emerald-500/30";
+    } else if (lower.includes('manut') || lower.includes('bug') || lower.includes('devops')) {
+        colorClasses = "bg-amber-500/20 text-amber-300 border-amber-500/30";
+    } else if (lower.includes('studio') || lower.includes('formaz') || lower.includes('learn')) {
+        colorClasses = "bg-sky-500/20 text-sky-300 border-sky-500/30";
+    } else if (lower.includes('desig') || lower.includes('ui') || lower.includes('ux')) {
+        colorClasses = "bg-pink-500/20 text-pink-300 border-pink-500/30";
+    }
+
+    return `<span class="px-2 py-0.5 rounded-md text-[9px] sm:text-[10px] font-bold ${colorClasses} border shrink-0 uppercase tracking-wider shadow-xs">${escapeHtml(cleanType)}</span>`;
+}
+
 function formatDateFull(dateStr) {
     try {
+        if (/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+            const [y, m, d] = dateStr.split('-').map(Number);
+            const localDate = new Date(y, m - 1, d);
+            return localDate.toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+        }
         const d = new Date(dateStr);
         if (isNaN(d.getTime())) return dateStr;
         return d.toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });

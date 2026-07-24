@@ -1,11 +1,11 @@
-// Netlify Serverless Function per bypassare il problema CORS di Google Drive
+// Netlify Serverless Function per bypassare il problema CORS di Google Fogli / Sheets
 exports.handler = async function(event, context) {
-    const defaultId = '1EwEsv8hk6k8md0p-b-EmLvUBvD21lfvm';
-    const fileId = event.queryStringParameters?.id || defaultId;
-    const driveUrl = `https://drive.google.com/uc?export=download&id=${fileId}`;
+    const defaultId = '1RMrxnjeAUikUXmAM8hNcrIaiFHcYgl8UC1pDlMTR_0o';
+    const sheetId = event.queryStringParameters?.id || defaultId;
+    const sheetUrl = `https://docs.google.com/spreadsheets/d/${sheetId}/export?format=csv`;
 
     try {
-        const response = await fetch(driveUrl);
+        const response = await fetch(sheetUrl, { redirect: 'follow' });
         const data = await response.text();
 
         return {
