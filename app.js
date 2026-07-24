@@ -394,13 +394,13 @@ async function fetchAndProcessData(isBackground = false) {
 
     const sheetId = extractGoogleSheetId(state.activeUrl) || '1RMrxnjeAUikUXmAM8hNcrIaiFHcYgl8UC1pDlMTR_0o';
     
-    // Ordine di chiamata prioritario per Google Fogli (compreso Published to Web URL)
+    // Ordine di chiamata ottimizzato per Mobile (iOS Safari / Netlify Functions proxy)
     const fetchAttempts = [
-        state.activeUrl,
+        `/.netlify/functions/get-csv?id=${sheetId}`,
         `https://docs.google.com/spreadsheets/d/${sheetId}/export?format=csv`,
         `https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?tqx=out:csv`,
-        `https://docs.google.com/spreadsheets/d/${sheetId}/pub?output=csv`,
-        `/.netlify/functions/get-csv?id=${sheetId}`
+        `https://api.allorigins.win/raw?url=${encodeURIComponent(`https://docs.google.com/spreadsheets/d/${sheetId}/export?format=csv`)}`,
+        state.activeUrl
     ];
 
     let csvText = null;

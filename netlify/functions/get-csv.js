@@ -2,12 +2,28 @@
 exports.handler = async function(event, context) {
     const defaultId = '1RMrxnjeAUikUXmAM8hNcrIaiFHcYgl8UC1pDlMTR_0o';
     const sheetId = event.queryStringParameters?.id || defaultId;
-    const sheetUrl = `https://docs.google.com/spreadsheets/d/${sheetId}/export?format=csv`;
+    
+    const urlsToTry = [
+        `https://docs.google.com/spreadsheets/d/${sheetId}/export?format=csv`,
+        `https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?tqx=out:csv`
+    ];
 
-    try {
-        const response = await fetch(sheetUrl, { redirect: 'follow' });
-        const data = await response.text();
+    let csvData = null;
 
+    for (const sheetUrl of urlsToTry) {
+        try {
+            const response = await fetch(sheetUrl, { redirect: 'follow' });
+            if (response.ok) {
+                const text = await response.text();
+                if (text && !text.includes('<!DOCTYPE html>')) {
+                    csvData = text;
+                    break;
+                }
+            }
+        } catch (e) {}
+    }
+
+    if (csvData) {
         return {
             statusCode: 200,
             headers: {
@@ -15,13 +31,13 @@ exports.handler = async function(event, context) {
                 "Access-Control-Allow-Headers": "Content-Type",
                 "Content-Type": "text/csv; charset=utf-8"
             },
-            body: data
-        };
-    } catch (error) {
-        return {
-            statusCode: 500,
-            headers: { "Access-Control-Allow-Origin": "*" },
-            body: JSON.stringify({ error: error.message })
+            body: csvData
         };
     }
+
+    return {
+        statusCode: 500,
+        headers: { "Access-Control-Allow-Origin": "*" },
+        body: "Impossibile scaricare il file CSV da Google Fogli"
+    };
 };
