@@ -474,41 +474,57 @@ function processCSVText(csvText, sourceName = "") {
                     let dateRaw = "";
                     let typeRaw = "";
 
-                    if (row && typeof row === 'object') {
-                        const keys = Object.keys(row);
+                    const keys = Object.keys(row);
+                    if (keys.length === 0) return null;
 
-                        // 1. Mappatura diretta per nome header (Data, Titolo, Priorita, Tipo)
-                        keys.forEach(k => {
-                            const cleanK = k.trim().toLowerCase().replace(/^"|"$/g, '').replace(/^\uFEFF/, '');
-                            const val = row[k];
-                            if (val === undefined || val === null || String(val).trim() === '') return;
+                    // 1. Mappatura diretta per nome header (Data, Titolo, Priorita, Tipo)
+                    keys.forEach(k => {
+                        const cleanK = k.trim().toLowerCase().replace(/^"|"$/g, '').replace(/^\uFEFF/, '');
+                        const val = row[k];
+                        if (val === undefined || val === null || String(val).trim() === '') return;
 
-                            if (cleanK.includes('titolo') || cleanK.includes('task') || cleanK.includes('title')) {
-                                title = val;
-                            } else if (cleanK.includes('priorit')) {
-                                priorityRaw = val;
-                            } else if (cleanK.includes('data') || cleanK.includes('date') || cleanK.includes('completamento')) {
-                                dateRaw = val;
-                            } else if (cleanK.includes('tipo') || cleanK.includes('type') || cleanK.includes('categoria')) {
-                                typeRaw = val;
-                            }
-                        });
+                        if (cleanK.includes('titolo') || cleanK.includes('task') || cleanK.includes('title') || cleanK.includes('nome')) {
+                            title = val;
+                        } else if (cleanK.includes('priorit') || cleanK.includes('priority')) {
+                            priorityRaw = val;
+                        } else if (cleanK.includes('data') || cleanK.includes('date') || cleanK.includes('completat') || cleanK.includes('giorno')) {
+                            dateRaw = val;
+                        } else if (cleanK.includes('tipo') || cleanK.includes('type') || cleanK.includes('categoria')) {
+                            typeRaw = val;
+                        }
+                    });
 
-                        // 2. Mappatura di riserva esatta per la nuova struttura ordinata:
-                        // Colonna 0 (keys[0]): Data
-                        // Colonna 1 (keys[1]): Titolo
-                        // Colonna 2 (keys[2]): Priorita
-                        // Colonna 3 (keys[3]): Tipo
-                        if (!dateRaw && keys[0] !== undefined) dateRaw = row[keys[0]];
-                        if (!title && keys[1] !== undefined) title = row[keys[1]];
-                        if (!priorityRaw && keys[2] !== undefined) priorityRaw = row[keys[2]];
-                        if (!typeRaw && keys[3] !== undefined) typeRaw = row[keys[3]];
+                    // 2. Mappatura di riserva positional basata sugli indici se i campi principali mancavano
+                    // Posizionale Schema A (AGENTS.md): Col 0 = Data, Col 1 = Titolo, Col 2 = Priorità, Col 3 = Tipo
+                    // Posizionale Schema B (sample.csv): Col 0 = Titolo, Col 1 = Priorità, Col 2 = Data, Col 3 = Tipo
+                    if (!title || !dateRaw) {
+                        const val0 = row[keys[0]];
+                        const val1 = row[keys[1]];
+                        const val2 = row[keys[2]];
+                        const val3 = row[keys[3]];
+
+                        // Se val0 assomiglia a una data (es. 2026-07-24 o 24/07/2026) -> Schema A
+                        const val0IsDate = val0 && /^\d{4}[-\/\.]\d{1,2}[-\/\.]\d{1,2}|^\d{1,2}[-\/\.]\d{1,2}[-\/\.]\d{4}/.test(String(val0).trim());
+                        if (val0IsDate) {
+                            if (!dateRaw && val0 !== undefined) dateRaw = val0;
+                            if (!title && val1 !== undefined) title = val1;
+                            if (!priorityRaw && val2 !== undefined) priorityRaw = val2;
+                            if (!typeRaw && val3 !== undefined) typeRaw = val3;
+                        } else {
+                            // Schema B
+                            if (!title && val0 !== undefined) title = val0;
+                            if (!priorityRaw && val1 !== undefined) priorityRaw = val1;
+                            if (!dateRaw && val2 !== undefined) dateRaw = val2;
+                            if (!typeRaw && val3 !== undefined) typeRaw = val3;
+                        }
                     }
 
                     const cleanedTitle = String(title || "").trim().replace(/^"|"$/g, '');
                     const cleanedDate = normalizeDateString(String(dateRaw || '').trim());
                     const cleanedPriority = String(priorityRaw || '').trim().replace(/^"|"$/g, '');
                     const cleanedType = String(typeRaw || 'Generale').trim().replace(/^"|"$/g, '');
+
+                    if (!cleanedTitle || cleanedTitle.toLowerCase() === 'titolo') return null;
 
                     return {
                         title: cleanedTitle,
@@ -517,7 +533,7 @@ function processCSVText(csvText, sourceName = "") {
                         type: cleanedType || 'Generale'
                     };
                 })
-                .filter(task => task && task.title && task.title.length > 0 && task.title.toLowerCase() !== 'titolo');
+                .filter(Boolean);
 
             console.log("Dati grezzi parsing PapaParse:", results.data);
             console.log("Task estrazione finale:", state.rawTasks);
@@ -546,26 +562,29 @@ function normalizeDateString(dateStr) {
     const todayLocal = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
     
     if (!dateStr) return todayLocal;
-    let clean = String(dateStr).trim().replace(/^"|"$/g, '');
+    let clean = String(dateStr).trim().replace(/^"|"$/g, '').replace(/^\uFEFF/, '');
 
-    // Se contiene virgole o timestamp, isola la data
+    // Isola la porzione data rimuovendo l'orario (es. ", 11:55", " 11:55:00", "T11:55:00")
     if (clean.includes(',')) {
         clean = clean.split(',')[0].trim();
     }
     if (clean.includes('T')) {
         clean = clean.split('T')[0].trim();
     }
-    if (clean.includes(' ')) {
-        clean = clean.split(' ')[0].trim();
-    }
+    // Rimuove orario se accodato con uno spazio (es. "24/07/2026 11:55:00" o "2026-07-24 18:46")
+    clean = clean.replace(/\s+\d{1,2}:\d{2}(:\d{2})?.*$/, '').trim();
 
-    // Formato YYYY-MM-DD
-    if (/^\d{4}-\d{2}-\d{2}/.test(clean)) {
-        return clean.substring(0, 10);
+    // Formato YYYY-MM-DD o YYYY/MM/DD o YYYY.MM.DD
+    const ymdMatch = clean.match(/^(\d{4})[-\/\.](\d{1,2})[-\/\.](\d{1,2})/);
+    if (ymdMatch) {
+        const year = ymdMatch[1];
+        const month = ymdMatch[2].padStart(2, '0');
+        const day = ymdMatch[3].padStart(2, '0');
+        return `${year}-${month}-${day}`;
     }
 
     // Formato DD/MM/YYYY o DD-MM-YYYY o D/M/YYYY
-    const ddmmyyyyMatch = clean.match(/^(\d{1,2})[\/\.-](\d{1,2})[\/\.-](\d{4})/);
+    const ddmmyyyyMatch = clean.match(/^(\d{1,2})[-\/\.](\d{1,2})[-\/\.](\d{4})/);
     if (ddmmyyyyMatch) {
         const day = ddmmyyyyMatch[1].padStart(2, '0');
         const month = ddmmyyyyMatch[2].padStart(2, '0');
@@ -573,13 +592,14 @@ function normalizeDateString(dateStr) {
         return `${year}-${month}-${day}`;
     }
 
-    // Formato DD MMM YYYY (es. 24 lug 2026)
+    // Formato DD MMM YYYY (es. "24 lug 2026" o "24 luglio 2026")
     const months = {
         'gen': '01', 'feb': '02', 'mar': '03', 'apr': '04', 'mag': '05', 'giu': '06',
-        'lug': '07', 'ago': '08', 'set': '09', 'ott': '10', 'nov': '11', 'dic': '12'
+        'lug': '07', 'ago': '08', 'set': '09', 'ott': '10', 'nov': '11', 'dic': '12',
+        'jan': '01', 'may': '05', 'jun': '06', 'jul': '07', 'aug': '08', 'sep': '09', 'oct': '10', 'dec': '12'
     };
 
-    const itaMatch = clean.match(/(\d{1,2})\s+([a-zA-Z]{3,4})\s+(\d{4})/);
+    const itaMatch = clean.match(/(\d{1,2})\s+([a-zA-Z]{3,10})\s+(\d{4})/);
     if (itaMatch) {
         const day = itaMatch[1].padStart(2, '0');
         const monthKey = itaMatch[2].toLowerCase().substring(0, 3);
@@ -728,26 +748,25 @@ function renderWeeklySection() {
     if (!DOM.weeklyDaysGrid) return;
 
     const now = new Date();
-    // Calcola il lunedì della settimana corrente (standard ISO)
-    const currentDayOfWeek = now.getDay();
-    const distanceToMonday = (currentDayOfWeek + 6) % 7;
-    const monday = new Date(now);
-    monday.setDate(now.getDate() - distanceToMonday);
+    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 
-    const sunday = new Date(monday);
-    sunday.setDate(monday.getDate() + 6);
+    // Genera l'intervallo di 7 giorni: da 4 giorni fa a 2 giorni futuri
+    const startDate = new Date(now);
+    startDate.setDate(now.getDate() - 4);
 
-    const monStr = monday.toLocaleDateString('it-IT', { day: 'numeric', month: 'short' });
-    const sunStr = sunday.toLocaleDateString('it-IT', { day: 'numeric', month: 'short' });
-    DOM.weeklyRangeLabel.textContent = `Settimana corrente (${monStr} - ${sunStr})`;
+    const endDate = new Date(now);
+    endDate.setDate(now.getDate() + 2);
+
+    const startStr = startDate.toLocaleDateString('it-IT', { day: 'numeric', month: 'short' });
+    const endStr = endDate.toLocaleDateString('it-IT', { day: 'numeric', month: 'short' });
+    DOM.weeklyRangeLabel.textContent = `Vista Settimanale (${startStr} - ${endStr})`;
 
     const weekDays = [];
     let weeklyTotal = 0;
-    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 
     for (let i = 0; i < 7; i++) {
-        const d = new Date(monday);
-        d.setDate(monday.getDate() + i);
+        const d = new Date(startDate);
+        d.setDate(startDate.getDate() + i);
         const isoDate = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
         
         const dayTasks = state.filteredTasks.filter(t => t.date === isoDate);
@@ -775,7 +794,7 @@ function renderWeeklySection() {
 
     DOM.weeklyDaysGrid.innerHTML = weekDays.map(w => {
         const containerBorder = w.isToday 
-            ? 'border-emerald-500/50 bg-slate-900/90 shadow-md shadow-emerald-500/10' 
+            ? 'border-emerald-500/50 bg-slate-900/90 shadow-md shadow-emerald-500/10 ring-1 ring-emerald-500/30' 
             : (w.count > 0 ? 'border-purple-500/30 bg-slate-900/60' : 'border-slate-800/80 bg-slate-900/30');
 
         const headerBg = w.isToday 
@@ -784,7 +803,7 @@ function renderWeeklySection() {
 
         return `
             <!-- Colonna/Card Giorno -->
-            <div ${w.isToday ? 'id="weeklyTodayCard"' : ''} class="flex flex-col rounded-xl sm:rounded-2xl border ${containerBorder} overflow-hidden min-w-[140px] sm:min-w-0 transition-all">
+            <div ${w.isToday ? 'id="weeklyTodayCard"' : ''} class="flex flex-col rounded-xl sm:rounded-2xl border ${containerBorder} overflow-hidden min-w-[150px] sm:min-w-0 transition-all shrink-0">
                 
                 <!-- Header Giorno -->
                 <div class="p-2.5 sm:p-3 ${headerBg} flex items-center justify-between relative">
@@ -841,7 +860,8 @@ function renderKPIs() {
     const total = state.filteredTasks.length;
     DOM.kpiTotalTasks.textContent = total;
 
-    const todayStr = new Date().toISOString().split('T')[0];
+    const now = new Date();
+    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
     const todayTasks = state.filteredTasks.filter(t => t.date === todayStr);
     DOM.kpiTodayTasks.textContent = todayTasks.length;
     DOM.kpiTodaySub.textContent = `Data: ${todayStr}`;
