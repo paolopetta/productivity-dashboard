@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <!-- Background Gradient: Deep Vibrant Indigo -> Violet -> Fuchsia -->
+    <linearGradient id="favBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#4F46E5"/>
+      <stop offset="50%" stop-color="#7C3AED"/>
+      <stop offset="100%" stop-color="#EC4899"/>
+    </linearGradient>
+
+    <!-- Star / Sparkle Gradient -->
+    <linearGradient id="starGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FDE047"/>
+      <stop offset="100%" stop-color="#F59E0B"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Cute Rounded Squircle Box -->
+  <rect x="24" y="24" width="464" height="464" rx="120" fill="url(#favBg)"/>
+
+  <!-- Subtle Glass Highlight Rim -->
+  <rect x="24" y="24" width="464" height="464" rx="120" fill="none" stroke="#FFFFFF" stroke-width="14" stroke-opacity="0.3"/>
+
+  <!-- Productivity Rising Bars & Sparkle -->
+  <g fill="#FFFFFF">
+    <!-- Bar 1 (Left, small) -->
+    <rect x="110" y="280" width="60" height="120" rx="30" opacity="0.45"/>
+    
+    <!-- Bar 2 (Middle, medium) -->
+    <rect x="198" y="210" width="60" height="190" rx="30" opacity="0.75"/>
+
+    <!-- Bar 3 (Right, high peak) -->
+    <rect x="286" y="140" width="60" height="260" rx="30" opacity="1.0"/>
+  </g>
+
+  <!-- Cute Glowing Sparkle / Star on top right -->
+  <g transform="translate(370, 130)">
+    <path d="M 0 -42 C 2 -12 12 -2 42 0 C 12 2 2 12 0 42 C -2 12 -12 2 -42 0 C -12 -2 -2 -12 0 -42 Z" fill="url(#starGrad)"/>
+    <circle cx="0" cy="0" r="8" fill="#FFFFFF"/>
+  </g>
+</svg>
