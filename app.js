@@ -54,7 +54,8 @@ let state = {
     currentTypeFilter: 'all', // 'all' oppure specifico Tipo (es. 'Lavoro')
     chartType: 'bar',         // 'bar' o 'line'
     chartInstance: null,
-    allAccordionsExpanded: true
+    allAccordionsExpanded: true,
+    selectedDayOffset: 0      // 0 per Oggi, -1 per Ieri, +1 per Domani, etc.
 };
 
 // ==========================================
@@ -90,6 +91,9 @@ const DOM = {
     todayDateLabel: document.getElementById('todayDateLabel'),
     todayCountBadge: document.getElementById('todayCountBadge'),
     todayTaskList: document.getElementById('todayTaskList'),
+    prevDayBtn: document.getElementById('prevDayBtn'),
+    nextDayBtn: document.getElementById('nextDayBtn'),
+    resetTodayBtn: document.getElementById('resetTodayBtn'),
     weeklyRangeLabel: document.getElementById('weeklyRangeLabel'),
     weeklyTotalBadge: document.getElementById('weeklyTotalBadge'),
     weeklyTotalBadgeDesktop: document.getElementById('weeklyTotalBadgeDesktop'),
@@ -318,6 +322,26 @@ function initEventListeners() {
     DOM.chartTypeBar.addEventListener('click', () => setChartType('bar'));
     DOM.chartTypeLine.addEventListener('click', () => setChartType('line'));
     DOM.toggleAllAccordionBtn.addEventListener('click', toggleAllAccordions);
+
+    // Navigazione giorno nella card "Task Sviluppati Oggi"
+    if (DOM.prevDayBtn) {
+        DOM.prevDayBtn.addEventListener('click', () => {
+            state.selectedDayOffset -= 1;
+            renderTodaySection();
+        });
+    }
+    if (DOM.nextDayBtn) {
+        DOM.nextDayBtn.addEventListener('click', () => {
+            state.selectedDayOffset += 1;
+            renderTodaySection();
+        });
+    }
+    if (DOM.resetTodayBtn) {
+        DOM.resetTodayBtn.addEventListener('click', () => {
+            state.selectedDayOffset = 0;
+            renderTodaySection();
+        });
+    }
 
     // Toggle modalità vista settimanale su mobile
     if (DOM.weeklyViewAccordionBtn && DOM.weeklyViewScrollBtn && DOM.weeklyDaysGrid) {
@@ -711,29 +735,47 @@ function applyFilterAndRender() {
 function renderTodaySection() {
     if (!DOM.todayTaskList) return;
 
+    const targetDate = new Date();
+    targetDate.setDate(targetDate.getDate() + state.selectedDayOffset);
+
     const now = new Date();
     const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-    DOM.todayDateLabel.textContent = formatDateFull(todayStr);
+    const targetStr = `${targetDate.getFullYear()}-${String(targetDate.getMonth() + 1).padStart(2, '0')}-${String(targetDate.getDate()).padStart(2, '0')}`;
 
-    // Cerca task completati esclusivamente oggi
-    const todayTasks = state.filteredTasks.filter(t => t.date === todayStr);
-    DOM.todayCountBadge.textContent = `${todayTasks.length} Task`;
+    // Aggiorna label data e gestisci visibilità pulsante "Oggi"
+    if (state.selectedDayOffset === 0) {
+        DOM.todayDateLabel.textContent = `Oggi (${formatDateLabel(targetStr)})`;
+        if (DOM.resetTodayBtn) DOM.resetTodayBtn.classList.add('hidden');
+    } else if (state.selectedDayOffset === -1) {
+        DOM.todayDateLabel.textContent = `Ieri (${formatDateLabel(targetStr)})`;
+        if (DOM.resetTodayBtn) DOM.resetTodayBtn.classList.remove('hidden');
+    } else if (state.selectedDayOffset === 1) {
+        DOM.todayDateLabel.textContent = `Domani (${formatDateLabel(targetStr)})`;
+        if (DOM.resetTodayBtn) DOM.resetTodayBtn.classList.remove('hidden');
+    } else {
+        DOM.todayDateLabel.textContent = formatDateFull(targetStr);
+        if (DOM.resetTodayBtn) DOM.resetTodayBtn.classList.remove('hidden');
+    }
 
-    if (todayTasks.length === 0) {
+    // Cerca task completati nel giorno selezionato
+    const dayTasks = state.filteredTasks.filter(t => t.date === targetStr);
+    DOM.todayCountBadge.textContent = `${dayTasks.length} Task`;
+
+    if (dayTasks.length === 0) {
         DOM.todayTaskList.innerHTML = `
             <div class="col-span-full p-4 rounded-xl bg-slate-900/60 border border-dashed border-slate-800/80 text-center">
                 <p class="text-xs text-slate-400 font-medium">
-                    ☕ Nessun task completato nella giornata di oggi (${todayStr}).
+                    ☕ Nessun task completato il ${targetStr}.
                 </p>
             </div>
         `;
         return;
     }
 
-    DOM.todayTaskList.innerHTML = todayTasks.map(t => `
+    DOM.todayTaskList.innerHTML = dayTasks.map(t => `
         <div class="p-3 rounded-xl bg-slate-900/90 border border-emerald-500/30 hover:border-emerald-500/60 transition-all flex items-center justify-between gap-3 shadow-sm">
             <div class="flex items-center gap-2.5 overflow-hidden">
-                <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 shrink-0 animate-pulse"></span>
+                <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 shrink-0 ${state.selectedDayOffset === 0 ? 'animate-pulse' : ''}"></span>
                 <span class="text-xs font-bold text-white truncate">${escapeHtml(t.title)}</span>
             </div>
             <div class="flex items-center gap-1.5 shrink-0">
@@ -792,23 +834,39 @@ function renderWeeklySection() {
     if (DOM.weeklyTotalBadge) DOM.weeklyTotalBadge.textContent = `${weeklyTotal} Task`;
     if (DOM.weeklyTotalBadgeDesktop) DOM.weeklyTotalBadgeDesktop.textContent = `${weeklyTotal} Task Settimana`;
 
-    DOM.weeklyDaysGrid.innerHTML = weekDays.map(w => {
-        const containerBorder = w.isToday 
-            ? 'border-emerald-500/50 bg-slate-900/90 shadow-md shadow-emerald-500/10 ring-1 ring-emerald-500/30' 
-            : (w.count > 0 ? 'border-purple-500/30 bg-slate-900/60' : 'border-slate-800/80 bg-slate-900/30');
+    const targetDate = new Date(now);
+    targetDate.setDate(now.getDate() + state.selectedDayOffset);
+    const selectedIsoDate = `${targetDate.getFullYear()}-${String(targetDate.getMonth() + 1).padStart(2, '0')}-${String(targetDate.getDate()).padStart(2, '0')}`;
 
-        const headerBg = w.isToday 
-            ? 'bg-emerald-500/20 text-emerald-300 border-b border-emerald-500/30' 
-            : (w.count > 0 ? 'bg-purple-500/20 text-purple-300 border-b border-purple-500/30' : 'bg-slate-800/40 text-slate-400 border-b border-slate-800/60');
+    DOM.weeklyDaysGrid.innerHTML = weekDays.map(w => {
+        const isSelected = w.date === selectedIsoDate;
+
+        let containerBorder = 'border-slate-800/80 bg-slate-900/30 hover:border-slate-700 cursor-pointer';
+        if (isSelected) {
+            containerBorder = 'border-indigo-500/80 bg-slate-900/95 shadow-lg shadow-indigo-500/20 ring-2 ring-indigo-500/50 cursor-pointer';
+        } else if (w.isToday) {
+            containerBorder = 'border-emerald-500/50 bg-slate-900/90 shadow-md shadow-emerald-500/10 ring-1 ring-emerald-500/30 hover:border-emerald-400 cursor-pointer';
+        } else if (w.count > 0) {
+            containerBorder = 'border-purple-500/30 bg-slate-900/60 hover:border-purple-400/50 cursor-pointer';
+        }
+
+        let headerBg = 'bg-slate-800/40 text-slate-400 border-b border-slate-800/60';
+        if (isSelected) {
+            headerBg = 'bg-indigo-600/30 text-indigo-200 border-b border-indigo-500/40';
+        } else if (w.isToday) {
+            headerBg = 'bg-emerald-500/20 text-emerald-300 border-b border-emerald-500/30';
+        } else if (w.count > 0) {
+            headerBg = 'bg-purple-500/20 text-purple-300 border-b border-purple-500/30';
+        }
 
         return `
             <!-- Colonna/Card Giorno -->
-            <div ${w.isToday ? 'id="weeklyTodayCard"' : ''} class="flex flex-col rounded-xl sm:rounded-2xl border ${containerBorder} overflow-hidden min-w-[150px] sm:min-w-0 transition-all shrink-0">
+            <div data-day-date="${w.date}" ${w.isToday ? 'id="weeklyTodayCard"' : ''} class="weekly-day-card flex flex-col rounded-xl sm:rounded-2xl border ${containerBorder} overflow-hidden min-w-[150px] sm:min-w-0 transition-all shrink-0 active:scale-[0.98]">
                 
-                <!-- Header Giorno -->
-                <div class="p-2.5 sm:p-3 ${headerBg} flex items-center justify-between relative">
+                <!-- Header Giorno (cliccabile per selezionare) -->
+                <div class="weekly-day-header p-2.5 sm:p-3 ${headerBg} flex items-center justify-between relative cursor-pointer select-none">
                     <div class="flex flex-col gap-0.5 items-start">
-                        ${w.isToday ? '<span class="px-1.5 py-0.5 bg-emerald-500 text-[9px] font-extrabold text-slate-950 rounded-md mb-0.5">OGGI</span>' : ''}
+                        ${w.isToday ? '<span class="px-1.5 py-0.5 bg-emerald-500 text-[9px] font-extrabold text-slate-950 rounded-md mb-0.5">OGGI</span>' : (isSelected ? '<span class="px-1.5 py-0.5 bg-indigo-500 text-[9px] font-extrabold text-white rounded-md mb-0.5">SELEZIONATO</span>' : '')}
                         <div class="flex items-center gap-1.5">
                             <span class="text-xs font-extrabold tracking-wider">${w.dayName}</span>
                             <span class="text-xs font-bold opacity-75">${w.dayNumber} ${w.monthName}</span>
@@ -821,20 +879,20 @@ function renderWeeklySection() {
                     </div>
                 </div>
 
-                <!-- Lista Task per questo giorno -->
-                <div class="p-2 space-y-1.5 flex-1 max-h-60 sm:max-h-80 overflow-y-auto">
+                <!-- Lista Task per questo giorno (Scrollabile liberamente) -->
+                <div class="p-1.5 space-y-1 flex-1 max-h-56 sm:max-h-72 overflow-y-auto">
                     ${w.count === 0 ? `
-                        <div class="py-3 sm:py-6 text-center border border-dashed border-slate-800/60 rounded-lg">
+                        <div class="weekly-day-header py-3 sm:py-6 text-center border border-dashed border-slate-800/60 rounded-lg cursor-pointer">
                             <span class="text-[11px] text-slate-500 font-medium">Nessun task</span>
                         </div>
                     ` : w.tasks.map(t => `
-                        <div class="p-2 rounded-lg sm:rounded-xl bg-slate-950/70 border border-slate-800 hover:border-indigo-500/40 transition-all space-y-1 shadow-sm">
-                            <div class="text-xs font-semibold text-slate-200 leading-snug line-clamp-2">
+                        <div class="p-1.5 rounded-lg bg-slate-950/70 border border-slate-800/90 hover:border-indigo-500/40 transition-all space-y-1 shadow-sm">
+                            <div class="text-[11px] font-semibold text-slate-200 leading-snug line-clamp-2">
                                 ${escapeHtml(t.title)}
                             </div>
-                            <div class="flex items-center justify-between pt-0.5 gap-1">
-                                ${getTypeBadge(t.type)}
-                                ${getPriorityBadge(t.priority)}
+                            <div class="flex items-center justify-between pt-0.5 gap-1 flex-wrap">
+                                ${getTypeBadge(t.type, true)}
+                                ${getPriorityBadge(t.priority, true)}
                             </div>
                         </div>
                     `).join('')}
@@ -844,7 +902,31 @@ function renderWeeklySection() {
         `;
     }).join('');
 
-    // Scroll automatico all'elemento di Oggi nel contenitore scrollabile
+    // Aggiunta Event Listener per selezione al click sull'header del giorno o spazi vuoti
+    DOM.weeklyDaysGrid.querySelectorAll('.weekly-day-card').forEach(card => {
+        card.addEventListener('click', (e) => {
+            const clickedDateStr = card.getAttribute('data-day-date');
+            if (!clickedDateStr) return;
+
+            const [y, m, d] = clickedDateStr.split('-').map(Number);
+            const clickedDate = new Date(y, m - 1, d);
+            const today = new Date();
+            today.setHours(0, 0, 0, 0);
+            clickedDate.setHours(0, 0, 0, 0);
+
+            const diffTime = clickedDate - today;
+            const diffDays = Math.round(diffTime / (1000 * 60 * 60 * 24));
+
+            // Se cambia il giorno selezionato
+            if (state.selectedDayOffset !== diffDays) {
+                state.selectedDayOffset = diffDays;
+                renderTodaySection();
+                renderWeeklySection();
+            }
+        });
+    });
+
+    // Scroll automatico all'elemento di Oggi o selezionato nel contenitore scrollabile
     setTimeout(() => {
         const todayCard = document.getElementById('weeklyTodayCard');
         if (todayCard && DOM.weeklyDaysGrid) {
@@ -1110,17 +1192,18 @@ function toggleAllAccordions() {
     DOM.toggleAllAccordionBtn.textContent = state.allAccordionsExpanded ? 'Comprimi Tutti' : 'Espandi Tutti';
 }
 
-function getPriorityBadge(priority) {
+function getPriorityBadge(priority, isCompact = false) {
+    const py = isCompact ? "py-0.5 px-1.5 text-[9px]" : "px-2.5 py-1 text-[10px] sm:text-[11px]";
     if (priority === 'Alta') {
-        return `<span class="px-2.5 py-1 rounded-lg text-[10px] sm:text-[11px] font-bold bg-rose-500/15 text-rose-300 border border-rose-500/30 shrink-0 shadow-sm">Alta</span>`;
+        return `<span class="${py} rounded-md font-bold bg-rose-500/15 text-rose-300 border border-rose-500/30 shrink-0 shadow-xs">Alta</span>`;
     }
     if (priority === 'Media') {
-        return `<span class="px-2.5 py-1 rounded-lg text-[10px] sm:text-[11px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30 shrink-0 shadow-sm">Media</span>`;
+        return `<span class="${py} rounded-md font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30 shrink-0 shadow-xs">Media</span>`;
     }
-    return `<span class="px-2.5 py-1 rounded-lg text-[10px] sm:text-[11px] font-bold bg-sky-500/15 text-sky-300 border border-sky-500/30 shrink-0 shadow-sm">Bassa</span>`;
+    return `<span class="${py} rounded-md font-bold bg-sky-500/15 text-sky-300 border border-sky-500/30 shrink-0 shadow-xs">Bassa</span>`;
 }
 
-function getTypeBadge(type) {
+function getTypeBadge(type, isCompact = false) {
     if (!type) return '';
     const cleanType = String(type).trim();
     const lower = cleanType.toLowerCase();
@@ -1138,7 +1221,8 @@ function getTypeBadge(type) {
         colorClasses = "bg-pink-500/20 text-pink-300 border-pink-500/30";
     }
 
-    return `<span class="px-2 py-0.5 rounded-md text-[9px] sm:text-[10px] font-bold ${colorClasses} border shrink-0 uppercase tracking-wider shadow-xs">${escapeHtml(cleanType)}</span>`;
+    const badgeStyle = isCompact ? "px-1.5 py-0.5 text-[8px]" : "px-2 py-0.5 text-[9px] sm:text-[10px]";
+    return `<span class="${badgeStyle} rounded-md font-bold ${colorClasses} border shrink-0 uppercase tracking-wider shadow-xs truncate max-w-[80px]">${escapeHtml(cleanType)}</span>`;
 }
 
 function formatDateFull(dateStr) {

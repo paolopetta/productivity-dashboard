@@ -238,12 +238,30 @@
                             </span>
                             <div>
                                 <h2 class="text-sm sm:text-base font-bold text-white leading-tight">Task Sviluppati Oggi</h2>
-                                <p class="text-[11px] sm:text-xs text-slate-400" id="todayDateLabel">Oggi</p>
+                                <p class="text-[11px] sm:text-xs text-slate-400 capitalize" id="todayDateLabel">Oggi</p>
                             </div>
                         </div>
-                        <span id="todayCountBadge" class="px-2.5 py-0.5 sm:px-3 sm:py-1 rounded-full text-[11px] sm:text-xs font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 shrink-0">
-                            0 Task
-                        </span>
+                        <div class="flex items-center gap-2">
+                            <!-- Navigazione Giorno con Frecce -->
+                            <div class="flex items-center p-0.5 bg-slate-900/90 border border-slate-800 rounded-xl shadow-sm">
+                                <button id="prevDayBtn" class="p-1.5 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg transition-all active:scale-95" title="Giorno precedente">
+                                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path>
+                                    </svg>
+                                </button>
+                                <button id="resetTodayBtn" class="px-2 py-1 text-[11px] font-bold text-emerald-400 hover:text-emerald-300 hover:bg-emerald-500/10 rounded-lg transition-all hidden" title="Torna ad oggi">
+                                    Oggi
+                                </button>
+                                <button id="nextDayBtn" class="p-1.5 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg transition-all active:scale-95" title="Giorno successivo">
+                                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path>
+                                    </svg>
+                                </button>
+                            </div>
+                            <span id="todayCountBadge" class="px-2.5 py-0.5 sm:px-3 sm:py-1 rounded-full text-[11px] sm:text-xs font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 shrink-0">
+                                0 Task
+                            </span>
+                        </div>
                     </div>
 
                     <!-- Feed Task di Oggi -->
